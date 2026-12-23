@@ -11,10 +11,20 @@ I mainly wrote it to learn macOS system libraries, and to get in the spirit of s
 
 ## Running it
 
-
 ```sh
 make run
 ```
+
+Or install it so you can just type `toppy`, without `sudo`:
+
+```sh
+make install
+```
+
+> [!WARNING]
+> The installed binary always runs as root and reads every process on your machine, for any user who starts it. Read through the code before you install it.
+
+`proc_pidinfo()` only works on your own processes unless you're root, so `make install` copies the binary to `/usr/local/bin` as setuid root, the same way `/usr/bin/top` is. `make uninstall` removes it.
 
 ## Darwin XNU Documentation
 

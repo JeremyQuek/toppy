@@ -184,21 +184,21 @@ typedef struct process {
 
 
 void print_header(int width) {
-    int used = printf(HEADER "%6s  %6s  %9s  %11s  %4s  %9s  %-24s  ",
-        "PID", "CPU%", "MEM", "VIRT", "THR", "TIME", "NAME") - (int)strlen(HEADER);
+    int used = printf(HEADER "%6s  %-24s  %6s  %9s  %11s  %4s  %9s  ",
+        "PID", "NAME", "CPU%", "MEM", "VIRT", "THR", "TIME") - (int)strlen(HEADER);
     printf("%-*s" RESET "\n", width > used ? width - used : 4, "PATH");
 }
 
 void print_process(const process_t *p, int64_t RAM) {
-    printf(CYAN "%6d" RESET "  %s%5.1f%%" RESET "  %5.1f%%  " DIM "%8llu MB" RESET
-           "  %4d  %03llu:%02llu:%02llu  " BOLD "%-24.24s" RESET "  " DIM "%s" RESET "\n",
+    printf(CYAN "%6d" RESET "  " BOLD "%-24.24s" RESET "  %s%5.1f%%" RESET "  %5.1f%%  " DIM "%8llu MB" RESET
+           "  %4d  %03llu:%02llu:%02llu  " DIM "%s" RESET "\n",
         p->pid,
+        p->name,
         cpu_colour(p->cpu), p->cpu,
         p->mem * 100.0 / (RAM/1e6),
         p->virt_mem,
         p->threads,
         p->t.hr, p->t.min, p->t.sec,
-        p->name,
         p->path);
 }
 
@@ -232,8 +232,14 @@ char* parse_proc_path(char* proc_name) {
     if (parsed_path==NULL) {
         return NULL;
     }
-    memcpy(parsed_path, &proc_name[idx+1], (len-idx)+2);
+    memcpy(parsed_path, &proc_name[idx+1], len-idx); //include null
     return parsed_path;
+}
+
+void sanitize(char *s) {
+    for (; *s; s++) {
+        if ((unsigned char)*s < 0x20 || *s == 0x7f) *s = '?';
+    }
 }
 
 int get_proc_pathname(pid_t pid, char *proc_name) {
@@ -256,9 +262,9 @@ int get_profiling_info(pid_t pid, process_t * p) {
     if (ret<=0) {
         return -1;
     }
+    sanitize(proc_path);
 
     // Get thread ids
-    int32_t thread_count=proc_info.pti_threadnum;
     uint64_t tids[MAX_THREADS] = {0};
     struct proc_threadinfo thread_infos[MAX_THREADS];
 
@@ -267,9 +273,15 @@ int get_profiling_info(pid_t pid, process_t * p) {
         return -1;
     }
 
+    // Thread count
+    int32_t thread_count = ret / sizeof(uint64_t);
+    if (thread_count > MAX_THREADS) thread_count = MAX_THREADS;
+
     // Get thread profiles
     for (int i=0; i<thread_count; i++) {
-        proc_pidinfo(pid, PROC_PIDTHREADINFO, tids[i], &thread_infos[i], sizeof(struct proc_threadinfo));
+        if (proc_pidinfo(pid, PROC_PIDTHREADINFO, tids[i], &thread_infos[i], sizeof(struct proc_threadinfo)) <= 0) {
+            memset(&thread_infos[i], 0, sizeof(struct proc_threadinfo)); // thread exited
+        }
     }
 
     // Get path name
