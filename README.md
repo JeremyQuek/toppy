@@ -7,7 +7,7 @@ Toppy is a small `top` for macOS, written in C. It shows which processes are usi
   <img src="assets/img3.png" alt="The program running in a terminal" width="600">
 </div>
 
-I wrote it to learn how macOS exposes process information. Linux has `/proc`, where you can read all of this from text files. On macOS you have to ask the kernel through C calls, and few of them are well documented.
+I mainly wrote it to learn macOS system libraries, and to get in the spirit of system programming.Linux has `/proc`, where you can read all of this from text files. On Macs, most of this information is obtained from less-than well documented C libraries. 
 
 ## Running it
 
@@ -18,11 +18,15 @@ make run
 
 ## Darwin XNU Documentation
 
-The man pages cover the older BSD calls well. For the rest I read the SDK headers, where the structs show what the kernel can tell you. XNU, the macOS kernel, is also open source, so the other side of each call is there to read.
+While Macos itself is propretary, XNU, the macOS kernel, is open source, so the other side of each call is there to read.
 
-### sysctl
+Apple's archive dev page https://developer.apple.com/library/archive/documentation provides some useful man pages for functions like `sysctl()`, how to obtain MIBs and the layout of custom structs.
 
-`sysctl` reads system settings. Each setting has an address made of numbers, called a MIB. The first number is a category and the second is an entry inside it, so installed RAM is `HW_MEMSIZE` under `CTL_HW`:
+Other less documentated APIS like `libproc.h` and `proc_info.h` had to be engineered from reading their source `.h` files from pages such a https://github.com/phracker/MacOSX-SDKs.
+
+### sysctl.h
+
+`sysctl` reads system settings. Each setting has an address made of numbers, called a MIB. The first flag is a category and the second is an nested option flag inside it, so installed RAM is `HW_MEMSIZE` under `CTL_HW`:
 
 ```c
 int mib[2] = {CTL_HW, HW_MEMSIZE};
@@ -31,12 +35,42 @@ size_t len = sizeof(ram);
 sysctl(mib, 2, &ram, &len, NULL, 0);
 ```
 
-### libproc
+### libproc.h and sys/proc_info.h
 
-Process details come from `proc_pidinfo`, a thin wrapper around a system call named `proc_info`. You pass it a "flavor", which decides what you get back. One flavor returns a process's memory use, another lists its threads, and a third describes a single thread.
+Process details come from proc_pidinfo:
+```c
+int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int buffersize);
+```
+The annoying part about this is that the function itself is a thin wrapper around a private system call, __proc_info, which itself only passes information through a buffer that is only a void *buf.
 
-## How it works
+The header documentation does little to hand hold you (https://github.com/phracker/MacOSX-SDKs/blob/master/MacOSX10.8.sdk/usr/include/sys/proc_info.h)
 
-Every second, Toppy lists all the processes and asks the kernel about each one. It adds up the CPU use of their threads, sorts the results, and prints as many as fit in the window.
+As it turns out `*void buffer`'s type is determined by a single switch called the flavor. And, you just have to hand-match the flag names to their structs from `<sys/proc_info.h>`, E.g The macro `PROC_PIDTASKALLINFO` fills a struct `proc_taskallinfo`, `PROC_PIDTASKINFO` fills a struct `proc_taskinfo`. 
 
-Each frame is written to the terminal in one go, so the screen doesn't flicker. When you resize the window, the kernel sends a `SIGWINCH` signal and Toppy redraws to fit.
+### signal.h
+
+The hardest part was signal catching. When the window changes size, the kernel sends a `SIGWINCH` signal. This is useful for formatting prints so they don't spill over. But, the [`sigaction` man page](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/sigaction.2.html) lists that a default action for the   `SIGWINCH` signal was a "discard".
+
+It means that a program must register a custom handler `struct sigaction` and passing it to `sigaction()`, so you can detect it.
+
+I read through the page to learn how to register a custom handler, by filling in a `struct sigaction` with a handler function and passing it to `sigaction()`.
+
+```c
+
+struct sigaction {
+    union {
+        void (*__sa_handler)(int);
+        void (*__sa_sigaction)(int, struct __siginfo *, void *);
+    } __sigaction_u;      /* signal handler */
+    int      sa_flags;    /* see signal options below */
+    sigset_t sa_mask;     /* signal mask to apply */
+};
+
+#define sa_handler      __sigaction_u.__sa_handler
+#define sa_sigaction    __sigaction_u.__sa_sigaction
+
+int sigaction(int sig, const struct sigaction *restrict act,
+              struct sigaction *restrict oact);
+```
+
+A signal can also arrive while the program is stuck in a system call like `read()`. In that case the call may fail with `EINTR`, unless you set the `SA_RESTART` flag to have it restarted. Without that flag, a resize can wake a program up early, so it redraws straight away instead of waiting for the next one-second refresh.
