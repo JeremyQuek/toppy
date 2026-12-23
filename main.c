@@ -173,6 +173,7 @@ typedef struct time {
 
 typedef struct process {
     char* name;
+    char* path;
     pid_t pid;
     uint64_t mem;
     uint64_t virt_mem;
@@ -182,21 +183,23 @@ typedef struct process {
 } process_t;
 
 
-void print_header(void) {
-    printf(HEADER "%6s  %6s  %9s  %11s  %4s  %9s  %-30s" RESET "\n",
-        "PID", "CPU%", "MEM", "VIRT", "THR", "TIME", "NAME");
+void print_header(int width) {
+    int used = printf(HEADER "%6s  %6s  %9s  %11s  %4s  %9s  %-24s  ",
+        "PID", "CPU%", "MEM", "VIRT", "THR", "TIME", "NAME") - (int)strlen(HEADER);
+    printf("%-*s" RESET "\n", width > used ? width - used : 4, "PATH");
 }
 
 void print_process(const process_t *p, int64_t RAM) {
     printf(CYAN "%6d" RESET "  %s%5.1f%%" RESET "  %5.1f%%  " DIM "%8llu MB" RESET
-           "  %4d  %03llu:%02llu:%02llu  " BOLD "%s" RESET "\n",
+           "  %4d  %03llu:%02llu:%02llu  " BOLD "%-24.24s" RESET "  " DIM "%s" RESET "\n",
         p->pid,
         cpu_colour(p->cpu), p->cpu,
         p->mem * 100.0 / (RAM/1e6),
         p->virt_mem,
         p->threads,
         p->t.hr, p->t.min, p->t.sec,
-        p->name);
+        p->name,
+        p->path);
 }
 
 time_unit convert_time(uint64_t total_ns) {
@@ -229,7 +232,7 @@ char* parse_proc_path(char* proc_name) {
     if (parsed_path==NULL) {
         return NULL;
     }
-    memcpy(parsed_path, &proc_name[idx+1], (len-idx)+2); //include null
+    memcpy(parsed_path, &proc_name[idx+1], (len-idx)+2);
     return parsed_path;
 }
 
@@ -275,6 +278,12 @@ int get_profiling_info(pid_t pid, process_t * p) {
         return -1;
     }
 
+    char* full_path = strdup(proc_path);
+    if (full_path==NULL) {
+        free(proc_name);
+        return -1;
+    }
+
     double total_cpu_usage=0;
     uint64_t total_time=0;
 
@@ -302,6 +311,7 @@ int get_profiling_info(pid_t pid, process_t * p) {
     }
 
     p->name     = proc_name;
+    p->path     = full_path;
     p->pid      = pid;
     p->mem      = proc_info.pti_resident_size/1000000;  // MB
     p->virt_mem = proc_info.pti_virtual_size/1000000;   // MB
@@ -325,6 +335,7 @@ process_t process_info[MAX_PROC];
 mach_timebase_info_data_t tb;
 
 int wh = 24;
+int ww = 80;
 volatile sig_atomic_t resized = 1;
 void handle_winch(int sig) {
     resized = 1;
@@ -352,7 +363,10 @@ int main(void) {
         if (resized) {
             resized = 0;
             struct winsize ws;
-            if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0) wh = ws.ws_row;
+            if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0) {
+                wh = ws.ws_row;
+                ww = ws.ws_col;
+            }
         }
 
         int npids = proc_listallpids(pids, sizeof(pids));
@@ -369,14 +383,17 @@ int main(void) {
         print_cpu();
         print_memory(RAM);
         print_totals(nproc);
-        print_header();
+        print_header(ww);
         for (int i = nproc-1; i >= 0 && i > nproc-1-(wh-TOP_LINES); i--) {
             print_process(&process_info[i], RAM);
         }
         printf("\033[?7h");
         fflush(stdout);
 
-        for (int i = 0; i < nproc; i++) free(process_info[i].name);
+        for (int i = 0; i < nproc; i++) {
+            free(process_info[i].name);
+            free(process_info[i].path);
+        }
         sleep(1);
     }
 }
