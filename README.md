@@ -21,12 +21,14 @@ Or install it so you can just type `toppy`, without `sudo`:
 make install
 ```
 
+`proc_pidinfo()` only works on your own processes unless you're root, so `make install` copies the binary to `/usr/local/bin` as setuid root, the same way `/usr/bin/top` is. `make uninstall` removes it.
+
 > [!WARNING]
 > The installed binary always runs as root and reads every process on your machine, for any user who starts it. Read through the code before you install it.
 
-`proc_pidinfo()` only works on your own processes unless you're root, so `make install` copies the binary to `/usr/local/bin` as setuid root, the same way `/usr/bin/top` is. `make uninstall` removes it.
+</br>
 
-## Darwin XNU Documentation
+## Darwin XNU Documentation (Profiling libs)
 
 While Macos itself is propretary, XNU, the macOS kernel, is open source, so the other side of each call is there to read.
 
