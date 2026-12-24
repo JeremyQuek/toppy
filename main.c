@@ -228,11 +228,11 @@ char* parse_proc_path(char* proc_name) {
         idx--;
     }
     
-    char* parsed_path = (char *) malloc(sizeof(char) * (len-idx)+2);
+    char* parsed_path = (char *) malloc(sizeof(char) * (len+1) - (idx+1)); //null terminator to idx +1
     if (parsed_path==NULL) {
         return NULL;
     }
-    memcpy(parsed_path, &proc_name[idx+1], len-idx); //include null
+    memcpy(parsed_path, &proc_name[idx+1], len+1 - (idx+1)); 
     return parsed_path;
 }
 
@@ -349,8 +349,14 @@ mach_timebase_info_data_t tb;
 int wh = 24;
 int ww = 80;
 volatile sig_atomic_t resized = 1;
+volatile sig_atomic_t quit = 0;
 void handle_winch(int sig) {
     resized = 1;
+}
+
+void handle_int(int sig)
+{
+quit =1;
 }
 
 void print_totals(int nproc) {
@@ -364,14 +370,23 @@ int main(void) {
     mach_timebase_info(&tb);
     host = mach_host_self();
 
-    struct sigaction sa = {0};
-    sa.sa_handler = handle_winch;
-    sigaction(SIGWINCH, &sa, NULL);
+    struct sigaction sa_winch = {0};
+    sa_winch.sa_handler = handle_winch;
+    sigaction(SIGWINCH, &sa_winch, NULL);
+
+    struct sigaction sa_int = {0};
+    sa_int.sa_handler = handle_int;
+    sigaction(SIGINT, &sa_int, NULL);
 
     int64_t RAM = get_system_ram();
     if (RAM <= 0) return 1;
 
     while (1) {
+        if (quit) {
+            printf("\033[2J\033[H");
+            return 1;
+        }
+
         if (resized) {
             resized = 0;
             struct winsize ws;

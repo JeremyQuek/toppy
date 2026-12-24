@@ -24,7 +24,7 @@ make install
 `proc_pidinfo()` only works on your own processes unless you're root, so `make install` copies the binary to `/usr/local/bin` as setuid root, the same way `/usr/bin/top` is. `make uninstall` removes it.
 
 > [!WARNING]
-> The installed binary always runs as root and reads every process on your machine, for any user who starts it. Read through the code before you install it.
+> The installed binary always runs as root and reads every process on your machine, for any user who starts it. Know what this means for your device and read through the code before you install it.
 
 </br>
 
