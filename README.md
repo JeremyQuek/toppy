@@ -4,7 +4,7 @@ Toppy is a small `top` for macOS, written in C. It shows which processes are usi
 
 <div align="center">
   <h3>Preview of Output</h3>
-  <img src="assets/img3.png" alt="The program running in a terminal" width="600">
+  <img src="assets/img4.png" alt="Toppy running in a terminal" width="600">
 </div>
 
 I mainly wrote it to learn macOS system libraries, and to get in the spirit of system programming.Linux has `/proc`, where you can read all of this from text files. On Macs, most of this information is obtained from less-than well documented C libraries. 
