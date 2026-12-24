@@ -1,13 +1,14 @@
 # Toppy
 
-Toppy is a small `top` for macOS, written in C. It shows which processes are using your CPU and refreshes every second.
+This is a small `top` program for macOS, written in C. It shows which processes are using your CPU and refreshes every second.
 
 <div align="center">
-  <h3>Preview of Output</h3>
-  <img src="assets/img4.png" alt="Toppy running in a terminal" width="600">
+  <h3>Toppy running in a terminal</h3>
+  <img src="assets/img4.png" alt="Toppy running in a terminal" width="750">
 </div>
 
-I mainly wrote it to learn macOS system libraries, and to get in the spirit of system programming.Linux has `/proc`, where you can read all of this from text files. On Macs, most of this information is obtained from less-than well documented C libraries. 
+I mainly wrote it to get exposure to system programming. While Linux's has `/proc`, the main challenge for MacOS is the shortage of well documented C headers and source for Darwin & XNU libraries (the open souce kernel for MacOS). 
+
 
 ## Running it
 
