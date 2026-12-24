@@ -26,5 +26,8 @@ long     get_uptime(void);
 void print_machine(void);
 void print_cpu(void);
 void print_memory(int64_t RAM);
+void update_gpu(void);
+double gpu_process_usage(int pid);
+void print_gpu(void);
 
 #endif

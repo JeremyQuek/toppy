@@ -2,7 +2,10 @@
 #include <stdlib.h>
 #include <time.h>
 #include <sys/time.h>
+#include <string.h>
 #include <sys/sysctl.h>
+#include <IOKit/IOKitLib.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include "sysinfo.h"
 
 mach_port_t host;
@@ -135,4 +138,98 @@ void print_memory(int64_t RAM) {
     printf(DIM "mem  " RESET "%s" BOLD "%5.1f%%" RESET "  %.1f" DIM " of " RESET "%.1f GB"
            DIM "   swap " RESET "%.1f GB\n",
         mem_colour(pct), pct, used, total, get_swap_used() / gb);
+}
+
+#define GPU_MAX_PID 100000
+
+static uint64_t gpu_ns[GPU_MAX_PID], gpu_prev_ns[GPU_MAX_PID];
+static uint64_t gpu_elapsed = 0, gpu_last = 0;
+static double gpu_total = 0;
+static long gpu_cores = 0;
+static char gpu_model[64] = "GPU";
+
+static long long cf_ll(CFTypeRef v) {
+    long long x = 0;
+    if (v && CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &x);
+    return x;
+}
+
+static void read_accelerator(io_registry_entry_t acc) {
+    CFMutableDictionaryRef props = NULL;
+    if (IORegistryEntryCreateCFProperties(acc, &props, kCFAllocatorDefault, 0) != KERN_SUCCESS || !props) return;
+    CFTypeRef perf = CFDictionaryGetValue(props, CFSTR("PerformanceStatistics"));
+    if (perf && CFGetTypeID(perf) == CFDictionaryGetTypeID())
+        gpu_total = cf_ll(CFDictionaryGetValue((CFDictionaryRef)perf, CFSTR("Device Utilization %")));
+    CFTypeRef model = CFDictionaryGetValue(props, CFSTR("model"));
+    if (model && CFGetTypeID(model) == CFStringGetTypeID())
+        CFStringGetCString((CFStringRef)model, gpu_model, sizeof(gpu_model), kCFStringEncodingUTF8);
+    gpu_cores = cf_ll(CFDictionaryGetValue(props, CFSTR("gpu-core-count")));
+    CFRelease(props);
+}
+
+static void read_client(io_registry_entry_t c) {
+    CFTypeRef creator = IORegistryEntryCreateCFProperty(c, CFSTR("IOUserClientCreator"), kCFAllocatorDefault, 0);
+    CFTypeRef usage = IORegistryEntryCreateCFProperty(c, CFSTR("AppUsage"), kCFAllocatorDefault, 0);
+    char buf[128];
+    int pid = -1;
+    if (creator && CFGetTypeID(creator) == CFStringGetTypeID() &&
+        CFStringGetCString((CFStringRef)creator, buf, sizeof(buf), kCFStringEncodingUTF8))
+        sscanf(buf, "pid %d", &pid);
+    if (pid >= 0 && pid < GPU_MAX_PID && usage && CFGetTypeID(usage) == CFArrayGetTypeID()) {
+        CFIndex n = CFArrayGetCount((CFArrayRef)usage);
+        for (CFIndex i = 0; i < n; i++) {
+            CFTypeRef d = CFArrayGetValueAtIndex((CFArrayRef)usage, i);
+            if (d && CFGetTypeID(d) == CFDictionaryGetTypeID())
+                gpu_ns[pid] += (uint64_t)cf_ll(CFDictionaryGetValue((CFDictionaryRef)d, CFSTR("accumulatedGPUTime")));
+        }
+    }
+    if (creator) CFRelease(creator);
+    if (usage) CFRelease(usage);
+}
+
+void update_gpu(void) {
+    memcpy(gpu_prev_ns, gpu_ns, sizeof(gpu_ns));
+    memset(gpu_ns, 0, sizeof(gpu_ns));
+
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    gpu_elapsed = gpu_last ? now - gpu_last : 0;
+    gpu_last = now;
+
+    io_iterator_t it;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &it) != KERN_SUCCESS) return;
+    io_registry_entry_t acc;
+    while ((acc = IOIteratorNext(it))) {
+        read_accelerator(acc);
+        io_iterator_t kids;
+        if (IORegistryEntryGetChildIterator(acc, kIOServicePlane, &kids) == KERN_SUCCESS) {
+            io_registry_entry_t c;
+            while ((c = IOIteratorNext(kids))) {
+                read_client(c);
+                IOObjectRelease(c);
+            }
+            IOObjectRelease(kids);
+        }
+        IOObjectRelease(acc);
+    }
+    IOObjectRelease(it);
+}
+
+double gpu_process_usage(int pid) {
+    if (pid < 0 || pid >= GPU_MAX_PID || !gpu_elapsed) return 0;
+    if (gpu_ns[pid] <= gpu_prev_ns[pid]) return 0;
+    double pct = 100.0 * (gpu_ns[pid] - gpu_prev_ns[pid]) / gpu_elapsed;
+    return pct > 100 ? 100 : pct;
+}
+
+void print_gpu(void) {
+    static double hist[SPARK_LEN];
+    static int head = 0, n = 0;
+
+    hist[(head + n) % SPARK_LEN] = gpu_total;
+    if (n < SPARK_LEN) n++;
+    else head = (head + 1) % SPARK_LEN;
+
+    printf(DIM "gpu  " RESET "%s" BOLD "%5.1f%%" RESET "  ", cpu_colour(gpu_total), gpu_total);
+    print_spark(hist, n, head);
+    printf(DIM "   " RESET "%s" DIM " · " RESET "%ld cores\n", gpu_model, gpu_cores);
 }
